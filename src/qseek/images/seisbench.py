@@ -378,8 +378,6 @@ class SeisBench(ImageFunction):
 
     async def _annotate(self, traces: list[Trace]) -> Stream:
         """Annotate the traces and time the annotation for the batch size."""
-        import torch
-
         tuner = self._batch_size_tuner
         if tuner is not None:
             batch_size = tuner.next_batch_size()
@@ -402,7 +400,13 @@ class SeisBench(ImageFunction):
                     autocast="float16",
                     copy=False,
                 )
-            except torch.cuda.OutOfMemoryError:
+            except RuntimeError as exc:
+                # Imported only here: on macOS, importing torch after qseek's
+                # C extensions ran aborts the process (two OpenMP runtimes)
+                import torch
+
+                if not isinstance(exc, torch.cuda.OutOfMemoryError):
+                    raise
                 if tuner is None or not tuner.record_out_of_memory(batch_size):
                     raise
             else:
