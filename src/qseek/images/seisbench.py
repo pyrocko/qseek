@@ -329,7 +329,9 @@ class SeisBench(ImageFunction):
             self._batch_size_tuner = BatchSizeTuner()
         try:
             logger.info("compiling SeisBench model...")
-            self._seisbench_model.compile(mode="max-autotune")
+            # No CUDA graphs: SeisBench calls the model from several threads with
+            # overlapping batches, which CUDA graph trees do not support
+            self._seisbench_model.compile(mode="max-autotune-no-cudagraphs")
         except RuntimeError as exc:
             logger.warning(
                 "failed to compile SeisBench model, using uncompiled model.",
