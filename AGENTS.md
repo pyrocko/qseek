@@ -51,7 +51,7 @@ uv run --no-sync pytest -x                    # Stop on first failure
 ```bash
 uvx ruff@0.15.6 check <files> --fix   # Lint and auto-fix
 uvx ruff@0.15.6 format <files>        # Format
-uvx ty@0.0.85 check --python .venv <files>   # Type check
+uvx ty@1.0.0 check --python .venv <files>   # Type check
 ```
 
 The venv has no ruff. Use the versions in `uv.lock` and `.pre-commit-config.yaml`: a bare `uvx ruff` is the latest release, which applies other rules. Pass explicit files rather than whole directories, so the fixes don't reach untracked files. If the prek `ty` hook can't build its environment (e.g. no torch wheel for your Python), run ty as above and commit with `SKIP=ty`.

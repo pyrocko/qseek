@@ -30,7 +30,7 @@ def with_default_axes(func: Callable[P, None]) -> Callable[P, None]:
         ret = func(*args, **kwargs)
 
         if kwargs.get("filename") is not None:
-            fig.savefig(str(kwargs.get("filename")), bbox_inches="tight", dpi=300)  # ty: ignore[unresolved-attribute]  # SubFigure has no savefig
+            fig.savefig(str(kwargs.get("filename")), bbox_inches="tight", dpi=300)  # ty: ignore[missing-union-attribute]  # SubFigure has no savefig
             plt.close()
 
         if not axes_provided:

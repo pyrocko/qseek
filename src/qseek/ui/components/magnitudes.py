@@ -188,13 +188,13 @@ Magnitude of detected events over time. Size of markers corresponds to magnitude
         self.figure = fig
 
     @property
-    def title(self) -> str:  # noqa
+    def title(self) -> str:  # noqa  # ty: ignore[incompatible-property-override]
         if self.show_semblance:
             return "Semblance Rate"
         return "Magnitude Rate"
 
     @property
-    def description(self) -> str:  # noqa
+    def description(self) -> str:  # noqa  # ty: ignore[incompatible-property-override]
         if self.show_semblance:
             return """
 Semblance of detected events over time. Size of markers corresponds to semblance value.
