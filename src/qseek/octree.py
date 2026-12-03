@@ -536,7 +536,7 @@ class Octree(BaseModel, Iterator[Node], Sequence[Node]):
         return [node for node in self if node.is_leaf()]
 
     # BaseModel.__iter__ yields the fields, this yields the items
-    def __iter__(self) -> Iterator[Node]:  # ty: ignore[invalid-method-override]
+    def __iter__(self) -> Iterator[Node]:  # ty: ignore[incompatible-method-override]
         yield from self.nodes
 
     def __next__(self) -> Node:

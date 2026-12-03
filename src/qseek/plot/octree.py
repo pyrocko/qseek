@@ -74,7 +74,7 @@ class OctreeRefinement(BasePlot):
     def create_figure(self) -> LassieFigure:
         figure = self.new_figure("octree-refinement.png")
         ax = figure.get_axes()
-        octree = self.search.octree  # ty: ignore[unresolved-attribute]  # never set
+        octree = self.search.octree  # ty: ignore[missing-attribute]  # never set
 
         for spine in ax.spines.values():
             spine.set_visible(False)
@@ -91,7 +91,7 @@ class OctreeRefinement(BasePlot):
         ax.autoscale()
 
         if self.plot_detections:
-            detections = self.search.detections  # ty: ignore[unresolved-attribute]  # never set
+            detections = self.search.detections  # ty: ignore[missing-attribute]  # never set
             for detection in detections or []:
                 ax.scatter(
                     detection.east_shift,
