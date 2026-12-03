@@ -605,7 +605,7 @@ class EventReceivers(BaseModel):
         )
 
     # BaseModel.__iter__ yields the fields, this yields the items
-    def __iter__(self) -> Iterator[Receiver]:  # ty: ignore[invalid-method-override]
+    def __iter__(self) -> Iterator[Receiver]:  # ty: ignore[incompatible-method-override]
         return iter(self.receivers.values())
 
 

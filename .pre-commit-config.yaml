@@ -18,7 +18,7 @@ repos:
         id: ruff
   - repo: https://github.com/astral-sh/ty-pre-commit
     # ty version.
-    rev: v0.0.85
+    rev: v1.0.0
     hooks:
       - id: ty
         types: [python]
