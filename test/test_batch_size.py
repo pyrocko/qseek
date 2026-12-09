@@ -1,16 +1,14 @@
 from __future__ import annotations
 
 import random
-from types import SimpleNamespace
+import subprocess
+import sys
+import textwrap
 
 import numpy as np
 import pytest
-import torch
-from obspy import Stream
-from pyrocko.trace import Trace
 
 from qseek.images.batch_size import BatchSizeTuner
-from qseek.images.seisbench import SeisBench
 
 N_SAMPLES = 1_000_000
 
@@ -108,59 +106,97 @@ def test_out_of_memory_limit_is_lifted_at_next_probe():
     assert tuner.batch_size == 4096
 
 
-def make_traces(n_stations: int, n_samples: int) -> list[Trace]:
-    return [
-        Trace(
-            network="XX",
-            station=f"S{station:02d}",
-            channel=f"HH{component}",
-            tmin=1700000000.0,
-            deltat=0.01,
-            ydata=np.zeros(n_samples, dtype=np.float32),
-        )
-        for station in range(n_stations)
-        for component in "ZNE"
-    ]
+# Runs in a fresh interpreter: torch brings its own OpenMP runtime, which aborts
+# the process on macOS next to the one of qseek's C extensions.
+OUT_OF_MEMORY = textwrap.dedent(
+    """
+    import asyncio
+    from types import SimpleNamespace
+
+    import numpy as np
+    import torch
+    from obspy import Stream
+    from pyrocko.trace import Trace
+
+    from qseek.images.batch_size import BatchSizeTuner
+    from qseek.images.seisbench import SeisBench
 
 
-@pytest.mark.asyncio
-async def test_retry_with_smaller_batch_size_on_out_of_memory():
-    batch_sizes: list[int] = []
+    def make_traces(n_stations: int, n_samples: int) -> list[Trace]:
+        return [
+            Trace(
+                network="XX",
+                station=f"S{station:02d}",
+                channel=f"HH{component}",
+                tmin=1700000000.0,
+                deltat=0.01,
+                ydata=np.zeros(n_samples, dtype=np.float32),
+            )
+            for station in range(n_stations)
+            for component in "ZNE"
+        ]
 
-    async def annotate(stream: Stream, batch_size: int, **kwargs) -> Stream:
-        batch_sizes.append(batch_size)
-        if batch_size > 64:
-            raise torch.cuda.OutOfMemoryError("CUDA out of memory")
-        annotations = Stream()
-        for trace in stream:
-            for phase in "PS":
-                annotation = trace.copy()
-                annotation.stats.channel = f"PhaseNet_{phase}"
-                annotations.append(annotation)
-        return annotations
 
-    function = SeisBench(sampling_rate=100.0)
-    function._seisbench_model = SimpleNamespace(
-        annotate_async=annotate, sampling_rate=100.0
-    )
-    # Created in `prepare` on a CUDA device
-    function._batch_size_tuner = BatchSizeTuner()
+    async def main() -> None:
+        batch_sizes: list[int] = []
 
-    images = await function.process_traces(make_traces(2, 10_000))
-    assert batch_sizes == [256, 128, 64]
-    assert all(image.n_traces == 6 for image in images)
-    assert function._batch_size_tuner.batch_size == 64
+        async def annotate(stream: Stream, batch_size: int, **kwargs) -> Stream:
+            batch_sizes.append(batch_size)
+            if batch_size > 64:
+                raise torch.cuda.OutOfMemoryError("CUDA out of memory")
+            annotations = Stream()
+            for trace in stream:
+                for phase in "PS":
+                    annotation = trace.copy()
+                    annotation.stats.channel = f"PhaseNet_{phase}"
+                    annotations.append(annotation)
+            return annotations
 
-    # Without the tuner, "auto" is fixed at 128 and a fixed batch size is used as is
-    for config, expected in (("auto", 128), (32, 32)):
-        batch_sizes.clear()
-        function = SeisBench(sampling_rate=100.0, batch_size=config)
+        function = SeisBench(sampling_rate=100.0)
         function._seisbench_model = SimpleNamespace(
             annotate_async=annotate, sampling_rate=100.0
         )
-        if expected > 64:
-            with pytest.raises(torch.cuda.OutOfMemoryError):
+        # Created in `prepare` on a CUDA device
+        function._batch_size_tuner = BatchSizeTuner()
+
+        images = await function.process_traces(make_traces(2, 10_000))
+        assert batch_sizes == [256, 128, 64]
+        assert all(image.n_traces == 6 for image in images)
+        assert function._batch_size_tuner.batch_size == 64
+
+        # Without the tuner, "auto" is fixed at 128 and a fixed batch size is used as is
+        for config, expected in (("auto", 128), (32, 32)):
+            batch_sizes.clear()
+            function = SeisBench(sampling_rate=100.0, batch_size=config)
+            function._seisbench_model = SimpleNamespace(
+                annotate_async=annotate, sampling_rate=100.0
+            )
+            if expected > 64:
+                try:
+                    await function.process_traces(make_traces(1, 10_000))
+                except torch.cuda.OutOfMemoryError:
+                    pass
+                else:
+                    raise AssertionError("expected torch.cuda.OutOfMemoryError")
+            else:
                 await function.process_traces(make_traces(1, 10_000))
-        else:
-            await function.process_traces(make_traces(1, 10_000))
-        assert batch_sizes == [expected]
+            assert batch_sizes == [expected]
+
+
+    asyncio.run(main())
+    print("ok")
+    """
+)
+
+
+def test_retry_with_smaller_batch_size_on_out_of_memory():
+    """A batch that runs out of GPU memory is retried with half the batch size."""
+    result = subprocess.run(
+        [sys.executable, "-c", OUT_OF_MEMORY],
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().endswith("ok")
