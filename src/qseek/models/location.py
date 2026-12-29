@@ -6,7 +6,7 @@ import struct
 from typing import TYPE_CHECKING, Iterable, Literal, Self, Sequence, TypeVar
 
 import numpy as np
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, Field
 from pyrocko import orthodrome as od
 
 if TYPE_CHECKING:
@@ -52,12 +52,10 @@ class Location(BaseModel):
         description="Depth in meters, **positive is down**.",
     )
 
-    # Keyed by the coordinates they derive from: a model_copy keeps the private
-    # attributes, also when the copy's coordinates change
-    _cached_lat_lon: tuple[float, float] | None = PrivateAttr(None)
-    _cached_lat_lon_key: tuple[float, ...] | None = PrivateAttr(None)
-    _cached_origin: Location | None = PrivateAttr(None)
-    _cached_origin_key: tuple[float, ...] | None = PrivateAttr(None)
+    # Store derived values lazily in the instance dictionary, as cached_property
+    # does. Pydantic then skips private attribute initialization on every receiver
+    # and cache hits do not affect model equality. Check the keys on access:
+    # model_copy retains cached values even if coordinates change.
 
     @property
     def effective_lat(self) -> float:
@@ -71,19 +69,17 @@ class Location(BaseModel):
     def effective_lat_lon(self) -> tuple[float, float]:
         """Shift-corrected lat/lon pair of the location."""
         key = (self.lat, self.lon, self.north_shift, self.east_shift)
-        if self._cached_lat_lon is None or self._cached_lat_lon_key != key:
-            self._cached_lat_lon_key = key
-            if self.north_shift == 0.0 and self.east_shift == 0.0:
-                self._cached_lat_lon = self.lat, self.lon
-            else:
-                lat, lon = od.ne_to_latlon(
-                    self.lat,
-                    self.lon,
-                    self.north_shift,
-                    self.east_shift,
-                )
-                self._cached_lat_lon = float(lat), float(lon)
-        return self._cached_lat_lon
+        cached = self.__dict__.get("_lat_lon_cache")
+        if cached is not None and cached[0] == key:
+            return cached[1]
+
+        if self.north_shift == 0.0 and self.east_shift == 0.0:
+            coords = (self.lat, self.lon)
+        else:
+            lat, lon = od.ne_to_latlon(*key)
+            coords = (float(lat), float(lon))
+        self.__dict__["_lat_lon_cache"] = (key, coords)
+        return coords
 
     @property
     def effective_elevation(self) -> float:
@@ -227,14 +223,17 @@ class Location(BaseModel):
             Location: The origin location.
         """
         key = (self.lat, self.lon, self.effective_elevation)
-        if self._cached_origin is None or self._cached_origin_key != key:
-            self._cached_origin_key = key
-            self._cached_origin = Location.model_construct(
-                lat=self.lat,
-                lon=self.lon,
-                elevation=self.effective_elevation,
-            )
-        return self._cached_origin
+        cached = self.__dict__.get("_origin_cache")
+        if cached is not None and cached[0] == key:
+            return cached[1]
+
+        origin = Location.model_construct(
+            lat=self.lat,
+            lon=self.lon,
+            elevation=self.effective_elevation,
+        )
+        self.__dict__["_origin_cache"] = (key, origin)
+        return origin
 
     def as_wkt(self) -> str:
         """Return the location as WKT string."""
