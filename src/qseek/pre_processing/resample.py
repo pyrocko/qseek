@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from fractions import Fraction
+from functools import lru_cache
 from typing import TYPE_CHECKING, Literal
 
 import numpy as np
@@ -27,6 +28,37 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+@lru_cache(maxsize=32)
+def antialias_filter(up: int, down: int) -> np.ndarray:
+    """Design an odd-length FIR for a reduced resampling ratio.
+
+    Frequencies are in cycles per sample at the upsampled rate. Keep the
+    passband flat to 70% of the lower Nyquist frequency and start the
+    stopband at Nyquist. resample_poly supplies the gain for upsampling.
+    """
+    if min(up, down) < 1:
+        raise ValueError("Resampling factors must be positive.")
+    factor = max(up, down)
+    if factor == 1:
+        taps = np.ones(1, dtype=np.float32)
+    else:
+        nyquist = 0.5 / factor
+        passband = 0.7 * nyquist
+        length, beta = signal.kaiserord(80.0, 2 * (nyquist - passband))
+        length |= 1
+        # Remez becomes expensive for long filters at nearly equal rates
+        # (e.g. 199 to 200 Hz). Keep the transition band for those ratios.
+        if factor <= 64:
+            taps = signal.remez(length, [0, passband, nyquist, 0.5], [1, 0], fs=1.0)
+        else:
+            taps = signal.firwin(
+                length, (passband + nyquist) / 2, window=("kaiser", beta), fs=1.0
+            )
+        taps = taps.astype(np.float32)
+    taps.flags.writeable = False
+    return taps
+
+
 def resample(
     traces: list[Trace],
     delta_t: float,
@@ -47,17 +79,24 @@ def resample(
 
     in_deltat = traces[0].deltat
     data = traces_data(traces)
-    if demean:
-        data -= np.mean(data, axis=1, keepdims=True)
-
     ratio = Fraction(in_deltat / delta_t).limit_denominator(1000)
+    # Center each trace for mean padding, but use zero padding on traces
+    # with gaps. A NaN mean would otherwise contaminate the entire trace.
+    offset = None
+    if ratio != 1 or demean:
+        offset = data.mean(axis=1, keepdims=True)
+        offset[~np.isfinite(offset)] = 0
+        data -= offset
+
     data_resampled = signal.resample_poly(
         data,
         ratio.numerator,
         ratio.denominator,
-        window=("kaiser", 10),
+        window=antialias_filter(ratio.numerator, ratio.denominator),
         axis=1,
     )
+    if offset is not None and not demean:
+        data_resampled += offset
     out_deltat = in_deltat * ratio.denominator / ratio.numerator
 
     for trace, trace_data in zip(traces, data_resampled, strict=True):
@@ -154,7 +193,12 @@ class Downsample(BatchPreProcessing):
 
 
 class Resample(BatchPreProcessing):
-    """Resample the traces to a new sampling frequency."""
+    """Resample the traces to a new sampling frequency.
+
+    The anti-alias filter passes frequencies up to 70% of the lower Nyquist
+    frequency. For example, when you resample from 250 Hz to 100 Hz, the
+    passband ends at 35 Hz and the stopband starts at 50 Hz.
+    """
 
     process: Literal["resample"] = "resample"
 
